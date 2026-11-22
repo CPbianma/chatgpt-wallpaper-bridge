@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [ValidateRange(1024, 65535)]
     [int]$Port = 12230,
@@ -56,17 +56,34 @@ function Find-DevToolsPort {
     for ($candidate = $Preferred; $candidate -le [Math]::Min(65535, $Preferred + 100); $candidate++) {
         $occupied = Get-NetTCPConnection -State Listen -LocalPort $candidate -ErrorAction SilentlyContinue
         if (-not $occupied) { return $candidate }
-        if (Get-CodexDevToolsEndpoint $candidate) { return $candidate }
-        Write-LauncherLog "Port $candidate is occupied without a responding Codex endpoint; trying the next port."
+        Write-LauncherLog "Port $candidate is occupied; trying the next port."
     }
     throw "No available local DevTools port found near $Preferred."
+}
+
+function Get-CodexMainProcess {
+    Get-CimInstance Win32_Process -Filter "name='ChatGPT.exe'" |
+        Where-Object {
+            $_.SessionId -eq [System.Diagnostics.Process]::GetCurrentProcess().SessionId -and
+            $_.ExecutablePath -like '*\WindowsApps\OpenAI.Codex_*\app\ChatGPT.exe' -and
+            $_.CommandLine -and $_.CommandLine -notmatch '--type='
+        }
+}
+
+function Wait-CodexExit {
+    param([int]$TimeoutSeconds = 120)
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($timer.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
+        if (-not (Get-CodexMainProcess)) { return $true }
+        Start-Sleep -Milliseconds 750
+    }
+    return $false
 }
 
 try {
     Write-LauncherLog 'Launcher started.'
 
-    $mainProcesses = Get-CimInstance Win32_Process -Filter "name='ChatGPT.exe'" |
-        Where-Object { $_.CommandLine -notmatch '--type=' }
+    $mainProcesses = @(Get-CodexMainProcess)
 
     $activePort = $null
     foreach ($process in $mainProcesses) {
@@ -76,12 +93,24 @@ try {
         }
     }
 
-    if (-not $activePort -and (Get-CodexDevToolsEndpoint $Port)) {
-        $activePort = $Port
-    }
-
-    if ($mainProcesses -and -not $activePort) {
-        throw 'Codex is already running without the wallpaper connection. Fully quit it from the system tray, then open "Codex + Wallpaper" again.'
+    if ($mainProcesses.Count -gt 0 -and -not $activePort) {
+        Add-Type -AssemblyName PresentationFramework
+        $choice = [System.Windows.MessageBox]::Show(
+            "当前 Codex 由官方入口普通启动。点击「确定」后，请在系统托盘中完全退出 Codex。壁纸入口会等待最多 2 分钟，退出后自动接着启动。点击「取消」可继续当前会话。",
+            'Codex + Wallpaper',
+            [System.Windows.MessageBoxButton]::OKCancel,
+            [System.Windows.MessageBoxImage]::Information,
+            [System.Windows.MessageBoxResult]::Cancel
+        )
+        if ($choice -ne [System.Windows.MessageBoxResult]::OK) {
+            Write-LauncherLog 'User kept the normally launched Codex session.'
+            return
+        }
+        Write-LauncherLog 'Waiting for the normally launched Codex session to quit.'
+        if (-not (Wait-CodexExit)) {
+            Write-LauncherLog 'Timed out waiting for Codex to quit. The current session was left running.'
+            return
+        }
     }
 
     if (-not $activePort) {

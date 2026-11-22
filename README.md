@@ -90,7 +90,7 @@ Windows 更新应用后，旧版安装目录可能被移除。启动器每次查
 
 若退出应用后启动日志出现 `Port 12230 is already in use`，而所报进程已不存在，可使用本启动器的端口回退机制。桥接发现也对每个端口的响应与正文读取设置 1.5 秒超时，确保无响应的旧端口不会挡住新端口。应用尚未完全退出且未启用调试端口时，启动器会提示从托盘退出后重试。日志保存在 `~/.chatgpt-wallpaper/codex-launcher.log`。
 
-如果 Codex 已经从普通图标启动，请先从系统托盘彻底退出，再点新快捷方式。卸载快捷方式：
+如果 Codex 已经从普通图标启动，点击壁纸快捷方式时会出现切换提示。确认后，从系统托盘彻底退出 Codex，启动器会在两分钟等待窗口内接着启动，无需再次点击快捷方式。卸载快捷方式：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-codex-launcher.ps1 -Uninstall

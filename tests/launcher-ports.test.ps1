@@ -11,7 +11,7 @@ if ($errors.Count) { throw ($errors | Out-String) }
 $helpers = $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
-    $node.Name -in @('Get-CodexDevToolsEndpoint', 'Find-DevToolsPort')
+    $node.Name -in @('Get-CodexDevToolsEndpoint', 'Find-DevToolsPort', 'Wait-CodexExit')
 }, $true)
 foreach ($helper in $helpers) {
     Invoke-Expression $helper.Extent.Text
@@ -45,9 +45,19 @@ Assert-Equal (Find-DevToolsPort 12230) 12231 'Invalid JSON service fallback'
 $script:responses[12230] = '[{"type":"page","url":"https://example.com"}]'
 Assert-Equal (Find-DevToolsPort 12230) 12231 'Non-app page fallback'
 $script:responses[12230] = '[{"type":"page","url":"app://-/index.html"}]'
-Assert-Equal (Find-DevToolsPort 12230) 12230 'Existing app endpoint reuse'
+Assert-Equal (Find-DevToolsPort 12230) 12231 'Fresh startup skips occupied endpoints'
+Assert-Equal (Get-CodexDevToolsEndpoint 12230) 'http://127.0.0.1:12230/json/list' 'Known app endpoint readiness'
 $script:occupied = @(65535)
 $threw = $false
 try { Find-DevToolsPort 65535 | Out-Null } catch { $threw = $true }
 Assert-Equal $threw $true 'Exhausted range error'
-Write-Output 'PASS: six launcher port and endpoint scenarios'
+$script:polls = 0
+function Get-CodexMainProcess {
+    $script:polls++
+    if ($script:polls -le 2) { [pscustomobject]@{ ProcessId = 1000 } }
+}
+function Start-Sleep { param($Milliseconds) }
+Assert-Equal (Wait-CodexExit) $true 'Proceed after ordinary instance exits'
+Assert-Equal $script:polls 3 'Wait while the ordinary instance is still running'
+Assert-Equal (Wait-CodexExit -TimeoutSeconds 0) $false 'Exit wait timeout'
+Write-Output 'PASS: launcher port, endpoint and exit wait checks'
