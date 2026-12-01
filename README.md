@@ -125,6 +125,19 @@ node src/bridge.mjs fx --no-auto-readability
 node --test tests/visual-style.test.mjs tests/commands-visual.test.mjs
 ```
 
+### 拉绳图标恢复测试
+
+运行桥接仍只需 Node.js 内置模块。浏览器回归测试单独使用开发依赖 Playwright；不需要启动 ChatGPT/Codex、桥接或 Wallpaper Engine，也不读取本机壁纸和用户配置。
+
+```powershell
+npm ci
+npx playwright install chromium
+npm test
+npm run test:rope
+```
+
+测试使用内存生成的 PNG 和拦截的图片请求，覆盖缓存/原图失败及超时、同配置重连恢复、指数退避、过期回调、控件重建和原有键盘/拖动操作。缓存失败或 10 秒内没有返回时尝试原图；两者均失败后沿用 1→2→4→8→15 秒的退避。加载期间使用不依赖图片请求的箭头占位，仍可点击打开控制面板。
+
 ## 工作原理
 
 ```

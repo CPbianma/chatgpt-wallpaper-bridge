@@ -10,8 +10,11 @@
     "start": "node src/bridge.mjs start",
     "stop": "node src/bridge.mjs stop",
     "status": "node src/bridge.mjs status",
-    "list": "node src/bridge.mjs list"
+    "list": "node src/bridge.mjs list",
+    "test": "node --test tests/*.test.mjs",
+    "test:rope": "node tests/rope-art.browser.mjs"
   },
+  "devDependencies": { "playwright": "1.65.1" },
   "keywords": ["wallpaper-engine", "chatgpt", "codex", "desktop", "cdp", "wallpaper", "rotation"],
   "repository": {
     "type": "git",

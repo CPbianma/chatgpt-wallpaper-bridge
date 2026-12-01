@@ -41,7 +41,8 @@
 .we-rope-cord{width:4px;height:24px;flex:none;border-radius:2px;
   background:repeating-linear-gradient(45deg,#c9a06b 0 3px,#8a6a42 3px 6px);
   box-shadow:0 0 0 .5px rgba(60,40,20,.4)}
-.we-rope-art{width:100%;height:57px;flex:none;transition:transform .12s ease}
+.we-rope-art{position:relative;width:100%;height:57px;flex:none;transition:transform .12s ease}
+.we-rope-art.unavailable::after{content:"";position:absolute;left:calc(50% - 8px);top:16px;width:14px;height:14px;border-right:2px solid #c9a06b;border-bottom:2px solid #c9a06b;transform:rotate(45deg)}
 .we-rope:hover .we-rope-art{transform:scale(1.06)}
 .we-rope-art img{width:100%;height:100%;object-fit:contain;display:block;pointer-events:none}
 .we-panel{position:fixed;right:14px;bottom:148px;width:400px;max-width:calc(100vw - 28px);height:min(620px,calc(100vh - 180px));
@@ -214,7 +215,9 @@
   /* ---------- mascot rope (dsh 吉祥物拉绳) ---------- */
 
   const ROPE_W = 52, ROPE_H = 57, ROPE_TOP = 64;
+  const ROPE_ART_TIMEOUT_MS = 10000;
   let rope = null, ropeImg = null, lastMascotJson = '';
+  let ropeArtGeneration = 0;
   let ropeObserver = null, ropeObservedMain = null;
   const ropePar = { tx: 0, ty: 0, cx: 0, cy: 0, raf: 0 };
   const ropeMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -225,8 +228,10 @@
   };
 
   function removeRope() {
+    ropeArtGeneration++;
     if (rope) {
       clearTimeout(rope._artRetry);
+      clearTimeout(rope._artTimeout);
       clearTimeout(rope._settleTimer);
       rope.remove();
     }
@@ -237,6 +242,7 @@
 
   // Keep the rope/FAB in step with pushed config (called on every refresh tick).
   function syncRope() {
+    if (rope && !rope.isConnected) removeRope();
     const mc = mascotCfg();
     const j = JSON.stringify(mc);
     const fab = document.getElementById('we-fab');
@@ -251,7 +257,7 @@
       // An <img> that failed while the bridge was down stays broken even after
       // the URL is healthy again. Re-check it on refresh ticks; the timer guard
       // keeps this from turning into a tight retry loop.
-      if (ropeImg?.complete && ropeImg.naturalWidth === 0) scheduleRopeArtRetry();
+      if (!rope._artTimeout && (rope._artFailed || (ropeImg?.complete && ropeImg.naturalWidth === 0))) scheduleRopeArtRetry();
       return;
     }
     lastMascotJson = j;
@@ -331,11 +337,13 @@
   // restart or a temporary 404 must not leave a permanent broken-image glyph.
   function scheduleRopeArtRetry() {
     if (!rope || !ropeImg || rope._artRetry) return;
+    const owner = rope, img = ropeImg, generation = ropeArtGeneration;
     const wait = rope._artRetryMs || 1000;
     rope._artRetryMs = Math.min(wait * 2, 15000);
     rope._artRetry = setTimeout(() => {
-      rope._artRetry = 0;
-      if (ropeImg?.complete && ropeImg.naturalWidth > 0) return;
+      if (rope !== owner || ropeImg !== img || generation !== ropeArtGeneration) return;
+      owner._artRetry = 0;
+      if (img.complete && img.naturalWidth > 0) return;
       loadRopeArt(true);
     }, wait);
   }
@@ -344,25 +352,63 @@
   // README): crop to the alpha bbox on a canvas, downscale to ~256px tall,
   // cache the result on the bridge, and use the cached file from then on.
   function loadRopeArt(retry = false) {
-    if (!ropeImg) return;
-    const form = rope._form;
-    const bust = retry ? `?r=${Date.now()}` : '';
-    if (form === 'vector') { ropeImg.src = `${HOST}/mascot/vector${bust}`; return; }
-    const derived = `${HOST}/mascot-derived/${form}${bust}`;
-    const probe = new Image();
-    probe.onload = () => { if (ropeImg && rope._form === form) ropeImg.src = derived; };
-    probe.onerror = () => {
-      if (!ropeImg || rope._form !== form) return;
-      ropeImg.src = `${HOST}/mascot/${form}${bust}`;
-      deriveRopeArt(form, bust);
+    if (!rope || !ropeImg) return;
+    const owner = rope, img = ropeImg, form = owner._form;
+    const generation = ++ropeArtGeneration;
+    const current = () => rope === owner && ropeImg === img && owner._form === form && generation === ropeArtGeneration;
+    const bust = retry ? `?r=${Date.now()}-${generation}` : '';
+    let source = form === 'vector', derivationStarted = false;
+    clearTimeout(owner._artRetry);
+    clearTimeout(owner._artTimeout);
+    owner._artRetry = 0;
+    owner._artFailed = false;
+    owner._art.classList.add('unavailable');
+    img.style.visibility = 'hidden';
+    const armTimeout = () => {
+      clearTimeout(owner._artTimeout);
+      owner._artTimeout = setTimeout(() => { if (current()) img.onerror(); }, ROPE_ART_TIMEOUT_MS);
     };
-    probe.src = derived;
+    // Observe the displayed image itself. A successful probe followed by an
+    // unguarded second request can fail independently, or hang indefinitely.
+    img.onload = () => {
+      if (!current() || !img.naturalWidth) return;
+      clearTimeout(owner._artTimeout);
+      clearTimeout(owner._artRetry);
+      owner._artTimeout = 0;
+      owner._artRetry = 0;
+      owner._artRetryMs = 1000;
+      owner._artFailed = false;
+      owner._art.classList.remove('unavailable');
+      img.style.visibility = '';
+      if (source && form !== 'vector' && !derivationStarted) {
+        derivationStarted = true;
+        deriveRopeArt(form, bust, current);
+      }
+    };
+    img.onerror = () => {
+      if (!current()) return;
+      clearTimeout(owner._artTimeout);
+      owner._artTimeout = 0;
+      owner._art.classList.add('unavailable');
+      img.style.visibility = 'hidden';
+      if (!source) {
+        source = true;
+        armTimeout();
+        img.src = `${HOST}/mascot/${form}${bust}`;
+        return;
+      }
+      owner._artFailed = true;
+      scheduleRopeArtRetry();
+    };
+    armTimeout();
+    img.src = `${HOST}/${source ? 'mascot' : 'mascot-derived'}/${form}${bust}`;
   }
 
-  function deriveRopeArt(form, bust = '') {
+  function deriveRopeArt(form, bust, isCurrent) {
     const im = new Image();
     im.crossOrigin = 'anonymous'; // bridge sends ACAO:* — keeps the canvas clean
     im.onload = () => {
+      if (!isCurrent()) return;
       try {
         const cv = document.createElement('canvas');
         cv.width = im.naturalWidth; cv.height = im.naturalHeight;
@@ -383,7 +429,8 @@
         out.width = ow; out.height = oh;
         out.getContext('2d').drawImage(im, minX, minY, bw, bh, 0, 0, ow, oh);
         const url = out.toDataURL('image/png');
-        if (ropeImg && rope._form === form) ropeImg.src = url;
+        if (!isCurrent()) return;
+        ropeImg.src = url;
         const b64 = url.split(',')[1].replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
         new Image().src = `${HOST}/api/mascot-cache?form=${form}&d=${b64}`; // page -> bridge cache
       } catch {}
@@ -394,15 +441,9 @@
   function mountRope() {
     rope = h('div', { class: 'we-rope', id: 'we-rope', role: 'button', tabindex: '0', title: '下拉或点击打开面板 · 左右拖动换位' });
     const cord = h('div', { class: 'we-rope-cord' });
-    const art = h('div', { class: 'we-rope-art' });
+    const art = h('div', { class: 'we-rope-art unavailable' });
     ropeImg = h('img', { draggable: 'false', alt: '' });
-    ropeImg.addEventListener('load', () => {
-      if (!rope) return;
-      clearTimeout(rope._artRetry);
-      rope._artRetry = 0;
-      rope._artRetryMs = 1000;
-    });
-    ropeImg.addEventListener('error', scheduleRopeArtRetry);
+    ropeImg.style.visibility = 'hidden';
     art.append(ropeImg);
     rope.append(cord, art);
     rope._cord = cord;
